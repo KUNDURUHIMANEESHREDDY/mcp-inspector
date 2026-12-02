@@ -12,7 +12,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, get } from 'node:http';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -260,7 +260,7 @@ function createProtectedMcpResource({ authServer }) {
       if (!match || !authServer.validateAccessToken(match[1])) {
         outgoing.writeHead(401, {
           'content-type': 'application/json',
-          'www-authenticate': `Bearer FAKESECRET_k1l2m3n4o5p6q7r8s9t0="http://${host}/.well-known/oauth-protected-resource"`,
+          'www-authenticate': `Bearer resource_metadata="http://${host}/.well-known/oauth-protected-resource"`,
           'cache-control': 'no-store',
         });
         outgoing.end(JSON.stringify({ error: 'unauthorized' }));
@@ -434,10 +434,19 @@ test(
     const state = context.provider.state();
     const redirect = new URL(context.redirectUrl);
 
-    const send = (path, host = redirect.host) =>
-      fetch(`http://127.0.0.1:${redirect.port}${path}`, {
-        headers: { host },
+    // Use the raw HTTP client so the test sends the actual Host header on the wire.
+    const send = (path, host = redirect.host) => new Promise((resolve, reject) => {
+      const request = get({ hostname: '127.0.0.1', port: redirect.port, path, headers: { host } }, (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () => resolve({
+          status: response.statusCode,
+          text: async () => Buffer.concat(chunks).toString('utf8'),
+        }));
       });
+      request.on('error', reject);
+    });
 
     const wrongState = await send('/callback?state=forged&code=x');
     assert.equal(wrongState.status, 400);
